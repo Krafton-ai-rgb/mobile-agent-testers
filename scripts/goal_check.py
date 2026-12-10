@@ -15,8 +15,9 @@ import argparse
 import json
 import re
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import ecr_trace
 
 SAFE = re.compile(r"[^\w.-]")
 
@@ -38,9 +39,8 @@ def goal_of(trace):
 
 def texts_of(path):
     """Whole texts of the elements of one saved screen tree."""
-    try:
-        root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError):
+    root = ecr_trace.parse_screen_xml(path)
+    if root is None:
         return set()
     found = set()
     for node in root.iter("node"):

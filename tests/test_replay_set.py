@@ -262,6 +262,8 @@ class ReplaySet(unittest.TestCase):
         self.assertIn("Sign in", nodes[3]["names"])
         self.assertIn(["adb", "shell", "am", "force-stop", "dev.mobile.maestro.test"], calls)
         self.assertIsNone(state.screen_tree(said((1, "")), {}))
+        crafted = '<?xml version="1.0"?><!DOCTYPE h [<!ENTITY x "EXPANDED">]><hierarchy><node text="&x;" bounds="[0,0][10,10]"/></hierarchy>'
+        self.assertIsNone(state.screen_tree(said((0, crafted)), {}))
 
     def test_a_trace_the_tools_refuse_or_cannot_run_never_fails_the_run(self):
         printed, kept = self.run_it(Tools(validates=False))

@@ -242,3 +242,10 @@ class MapStatsTest(unittest.TestCase):
         self.assertNotIn("private", printed.getvalue())
         # no Haiku file: nothing about Haiku
         self.assertNotIn("haiku_first", map_stats.stats(folder, big, folder / "missing.json"))
+
+    def test_read_view_refuses_doctype_xml(self):
+        crafted = ('<!DOCTYPE h [<!ENTITY x "EXPANDED">]><hierarchy>'
+                   '<node class="android.widget.Button" package="com.example.shop" text="&x;" '
+                   'content-desc="" resource-id="" clickable="true" password="false" bounds="[0,0][100,100]"/>'
+                   '</hierarchy>')
+        self.assertEqual(crawl.read_view(crafted), (set(), [], []))

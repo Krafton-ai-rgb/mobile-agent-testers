@@ -60,6 +60,10 @@ class GoalCheck(unittest.TestCase):
     def test_spaces_and_line_breaks_count_as_one_space(self):
         self.assertIn("Send Tab 2 of 3", goal_check.texts_of(self._write(tree())))
 
+    def test_screen_xml_with_doctype_is_refused(self):
+        crafted = '<!DOCTYPE h [<!ENTITY x "EXPANDED">]><hierarchy><node text="&x;" bounds="[0,0][1,1]"/></hierarchy>'
+        self.assertEqual(goal_check.texts_of(self._write(crafted)), set())
+
     def _write(self, text):
         path = self.results / "x.xml"
         path.write_text(text)
