@@ -39,6 +39,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ecr_trace import parse_screen_xml  # noqa: E402  one guard for every screen tree: no DOCTYPE, no entity, no NUL, 5 MB at most
+
 PAGE = Path(__file__).resolve().parent.parent / "dashboard"
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
@@ -48,7 +51,6 @@ MEDIA = {"png": "image/png", "svg": "image/svg+xml"}
 MEDIA_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 PAGE_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-MAX_XML = 5_000_000  # bytes: a screen tree is a few hundred KB at most
 NOTES_SCHEMA = "mobile-agent-testers.notes/0"
 SAME_SCREEN = 0.6   # Jaccard similarity above which two screenshots show the same screen
 SAME_LAYOUT = 0.85  # likeness of two screen trees without their texts above which they show the same screen
@@ -62,21 +64,6 @@ def read_json(path, default=None):
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
-
-
-def parse_screen_xml(xml_path):
-    """A saved screen tree. uiautomator never writes a DOCTYPE: one means a crafted file
-    (entity expansion), so it is refused, like a file too big to be a screen."""
-    try:
-        path = Path(xml_path)
-        if path.stat().st_size > MAX_XML:
-            return None
-        data = path.read_bytes()
-        if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
-            return None
-        return ET.fromstring(data)
-    except (ET.ParseError, OSError):
-        return None
 
 
 def screen_elements(xml_path):
