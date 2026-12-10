@@ -6,6 +6,8 @@ import http.server
 import importlib.util
 import json
 import os
+import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -147,6 +149,89 @@ class Gestures(unittest.TestCase):
     def test_positions_must_be_numbers(self):
         with self.assertRaises(SystemExit):
             browser.numbers(["10", "x"])
+
+
+EXPECTED_READ_RULES = [
+    "Read(AGENT_BRIEF.md)",
+    "Read(briefs/**)",
+    "Read(personas.json)",
+    "Read(bug_report.md)",
+    "Read(results/**)",
+]
+
+
+class RunAgentToolScope(unittest.TestCase):
+    def test_web_agent_scopes_read_tools_to_brief_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            bin_dir = work / "bin"
+            bin_dir.mkdir()
+            (work / "scripts" / "web").mkdir(parents=True)
+            shutil.copy(ROOT / "scripts" / "llm_env.sh", work / "scripts" / "llm_env.sh")
+            shutil.copy(ROOT / "scripts" / "web" / "run_agent.sh", work / "scripts" / "web" / "run_agent.sh")
+
+            args_file = work / "claude-args.txt"
+            pid_file = work / "browser.pid"
+
+            fake_python = bin_dir / "python3"
+            fake_python.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [ "${1:-}" = "scripts/web/browser.py" ]; then\n'
+                '  case "${2:-}" in\n'
+                '    serve) echo $$ > "$FAKE_BROWSER_PID"; exec sleep 30 ;;\n'
+                "    ping) exit 0 ;;\n"
+                '    stop) [ -f "$FAKE_BROWSER_PID" ] && kill "$(cat "$FAKE_BROWSER_PID")" 2>/dev/null || true; exit 0 ;;\n'
+                "  esac\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_python.chmod(0o755)
+
+            fake_claude = bin_dir / "claude"
+            fake_claude.write_text(
+                "#!/usr/bin/env bash\n"
+                'for arg in "$@"; do printf \'%s\\n\' "$arg"; done > "$FAKE_CLAUDE_ARGS"\n'
+                'printf \'{"result":"ok"}\\n\'\n',
+                encoding="utf-8",
+            )
+            fake_claude.chmod(0o755)
+
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ['PATH']}",
+                RUNNER_TEMP=str(work),
+                FAKE_CLAUDE_ARGS=str(args_file),
+                FAKE_BROWSER_PID=str(pid_file),
+                WEB_URL="https://example.com/",
+                PERSONA="tom",
+                BRIEF="AGENT_BRIEF.md",
+                DEVICE="iPhone 15",
+                LOCALE="en-US",
+                LLM_BASE_URL="",
+            )
+            proc = subprocess.run(
+                ["bash", "scripts/web/run_agent.sh"],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            argv = args_file.read_text(encoding="utf-8").splitlines()
+            allowed = argv[argv.index("--allowedTools") + 1].split(",")
+            self.assertNotIn("Read", allowed)
+            self.assertNotIn("Read(./**)", allowed)
+            read_rules = [rule for rule in allowed if rule.startswith("Read(")]
+            self.assertEqual(read_rules, EXPECTED_READ_RULES)
+            self.assertIn("Edit(./results/**)", allowed)
+
+    def test_all_platforms_share_the_same_read_rules(self):
+        for rel in ("scripts/android/run_agent.sh", "scripts/ios/run_agent.sh", "scripts/web/run_agent.sh"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            rules = re.findall(r"Read\([^)]*\)", text)
+            self.assertEqual(rules, EXPECTED_READ_RULES, rel)
 
 
 PAGES = {
