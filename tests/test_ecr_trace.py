@@ -276,6 +276,16 @@ class Build(unittest.TestCase):
         self.assertIsNone(tracer.end_of(nodes, None, 500, 460))
         self.assertIsNone(tracer.end_of(nodes, [40, 400, 40, 520], 500, 460))
 
+    def test_screen_xml_with_doctype_or_oversized_is_refused(self):
+        crafted = '<!DOCTYPE h [<!ENTITY x "EXPANDED">]><hierarchy><node text="&x;" bounds="[0,0][10,10]"/></hierarchy>'
+        (self.dir / "doctype.xml").write_text(crafted, encoding="utf-8")
+        self.assertEqual(tracer.read_screen(self.dir / "doctype.xml"), [])
+        (self.dir / "doctype-utf16.xml").write_bytes(crafted.encode("utf-16"))
+        self.assertEqual(tracer.read_screen(self.dir / "doctype-utf16.xml"), [])
+        huge = '<hierarchy><node text="' + ("a" * (tracer.MAX_XML + 1)) + '" bounds="[0,0][10,10]"/></hierarchy>'
+        (self.dir / "huge.xml").write_text(huge, encoding="utf-8")
+        self.assertEqual(tracer.read_screen(self.dir / "huge.xml"), [])
+
     def test_a_tree_saved_just_before_a_tap_names_it_and_keeps_the_screenshot(self):
         (self.dir / "tree-3.xml").write_text(LOGIN.replace('text="Sign in" resource-id="app:id/submit"', 'text="Try again" resource-id="app:id/submit"'),
                                              encoding="utf-8")

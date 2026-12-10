@@ -11,7 +11,6 @@ the app. The system log, the list of windows and the screen tree are read here a
 """
 import os
 import re
-import xml.etree.ElementTree as ET
 
 import ecr_trace
 
@@ -108,10 +107,8 @@ def screen_tree(run, env):
         run(["adb", "shell", f"rm -f {TREE}; uiautomator dump {TREE}"], None, env, 30)
         code, xml = run(["adb", "exec-out", "cat", TREE], None, env, 20)
         if code == 0 and (xml or "").lstrip().startswith("<?xml"):
-            try:
-                return ecr_trace.read_tree(ET.fromstring(xml.encode("utf-8")))
-            except ET.ParseError:
-                return None
+            root = ecr_trace.parse_xml_bytes(xml.encode("utf-8"))
+            return ecr_trace.read_tree(root) if root is not None else None
         if attempt == 1:   # Maestro's driver can still hold what reads the screen: stop it, then once more
             for package in DRIVERS:
                 run(["adb", "shell", "am", "force-stop", package], None, env, 20)

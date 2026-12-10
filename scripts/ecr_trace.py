@@ -33,15 +33,37 @@ from pathlib import Path
 KEYS = {"KEYCODE_BACK": "Back", "4": "Back", "KEYCODE_ENTER": "Enter", "66": "Enter",
         "KEYCODE_HOME": "Home", "3": "Home", "KEYCODE_DEL": "Backspace", "67": "Backspace"}
 END = {"KEYCODE_MOVE_END", "123"}   # the cursor to the end of the field: no key of a replay does it
+MAX_XML = 5_000_000                 # bytes: a screen tree is a few hundred KB at most
+
+
+def parse_xml_bytes(data):
+    """Parse raw screen-tree XML bytes, refusing DOCTYPE/ENTITY declarations and oversized input."""
+    if not data or len(data) > MAX_XML or b"\x00" in data:
+        return None
+    upper = data.upper()
+    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        return None
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError:
+        return None
+
+
+def parse_screen_xml(path):
+    """Parse a saved screen-tree XML file, refusing DOCTYPE/ENTITY declarations and oversized files."""
+    try:
+        xml_path = Path(path)
+        if xml_path.stat().st_size > MAX_XML:
+            return None
+        return parse_xml_bytes(xml_path.read_bytes())
+    except OSError:
+        return None
 
 
 def read_screen(path):
     """Elements of a saved screen tree, in document order (see read_tree)."""
-    try:
-        root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError):
-        return []
-    return read_tree(root)
+    root = parse_screen_xml(path)
+    return read_tree(root) if root is not None else []
 
 
 def read_tree(root):

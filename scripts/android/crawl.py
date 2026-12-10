@@ -33,6 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 from dashboard import similarity, screen_elements, title_of  # noqa: E402
+from ecr_trace import parse_xml_bytes  # noqa: E402
 
 SAME = 0.6
 DANGER = re.compile(
@@ -65,9 +66,9 @@ def value_for(field):
 
 def read_view(xml_text):
     """What the robot sees on a screen tree: its packages, its fields and the controls it can tap."""
-    try:
-        root = ET.fromstring(xml_text[xml_text.find("<"):]) if "<" in xml_text else ET.Element("hierarchy")
-    except ET.ParseError:
+    raw = xml_text[xml_text.find("<"):].encode("utf-8") if "<" in xml_text else b""
+    root = parse_xml_bytes(raw) if raw else None
+    if root is None:
         root = ET.Element("hierarchy")
     packages, fields, controls = set(), [], []
 
