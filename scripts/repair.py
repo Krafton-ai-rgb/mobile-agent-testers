@@ -94,10 +94,29 @@ def cost_of(output):
             "tokens_cache_read": usage.get("cache_read_input_tokens"), "tokens_cache_write": usage.get("cache_creation_input_tokens")}
 
 
-def ask_agent(prompt, env, run, folder):
-    """(proposal or None, cost fields). The agent may only read files."""
+def read_rule(path):
+    """Claude Code --allowedTools Read(...) rule scoped to a single screenshot file."""
+    p = Path(path)
+    if p.is_absolute():
+        norm = Path(os.path.normpath(str(p)))
+        for base in (ROOT, ROOT.resolve()):
+            try:
+                return f"Read({norm.relative_to(base).as_posix()})"
+            except ValueError:
+                pass
+        return f"Read(/{norm.as_posix()})"
+    resolved = (ROOT / p).resolve()
+    try:
+        return f"Read({resolved.relative_to(ROOT.resolve()).as_posix()})"
+    except ValueError:
+        return f"Read(/{resolved.as_posix()})"
+
+
+def ask_agent(prompt, env, run, folder, screenshot=None):
+    """(proposal or None, cost fields). The agent may only read the attempt's screenshot."""
+    allowed = read_rule(screenshot if screenshot is not None else folder / "screen.png")
     args = ["claude", "-p", prompt, "--model", env.get("MODEL") or "sonnet", "--max-turns", "6",
-            "--output-format", "json", "--tools", "Read", "--allowedTools", "Read"]
+            "--output-format", "json", "--tools", "Read", "--allowedTools", allowed]
     code, printed = run(args, str(ROOT), env, 600)
     (folder / "agent-output.json").write_text(printed, encoding="utf-8")
     try:
@@ -142,7 +161,7 @@ def repair_trace(trace_path, ecr, env, tools, out, attempts, run, replay_once, f
         code, elements = run(["python3", str(ROOT / "scripts/android/screen.py"), str(folder), "screen"], str(ROOT), tools, 120)
         screenshot = folder / "screen.png"
         stop = {"type": first.get("type"), "stepId": first.get("stepId")}
-        proposal, cost = ask_agent(prompt_for(trace, stop, screenshot, elements, earlier), env, run, folder)
+        proposal, cost = ask_agent(prompt_for(trace, stop, screenshot, elements, earlier), env, run, folder, screenshot)
         step_id = str((proposal or {}).get("stepId") or "")
         action = (proposal or {}).get("action")
         record = {"attempt": attempt, "stop": stop, "stepId": step_id or None, "action": kind_words(action), "cost": cost}
