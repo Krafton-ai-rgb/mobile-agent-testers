@@ -32,12 +32,13 @@ if [ -n "${COLOR_FILTER:-}" ]; then
   A11Y="$A11Y, color filter $COLOR_FILTER (your screenshots show the colors as a person with $COLOR_FILTER sees them: report what can only be told apart by color, not the changed colors themselves)"
 fi
 # The agent (another model API if llm_base_url is set). A website is untrusted input that can talk to the agent
-# (page text, console errors), so its file tools stay in this checkout: read here, write only under results/.
+# (page text, console errors), so Read is scoped to the files the briefs name (not the whole workspace:
+# .git/config or local files may hold credentials), and writes stay under results/.
 # shellcheck disable=SC1091  # sourced from the repo root, like the phone scripts
 source scripts/llm_env.sh || exit 1
 claude -p "Read $BRIEF and personas.json, then do the mission until the final report. PERSONA=$PERSONA PLATFORM=web URL=$WEB_URL. Device: $DEVICE, theme ${THEME:-light}${A11Y}, language $LOCALE. The site is already open in the phone's browser: use the commands of the brief directly. Report anything that does not fit this screen (cut text, off-screen buttons, content under fixed bars, sideways scrolling, broken layout)." \
   --model "${MODEL:-sonnet}" --max-turns 400 --output-format json \
-  --tools "$AGENT_TOOLS" --allowedTools "Bash(bash scripts/web/gesture.sh:*),Bash(python3 scripts/web/screen.py:*),Bash(python3 scripts/web/type.py:*),Bash(sleep:*),Bash(ls:*),Bash(mkdir:*),Read(./**),Edit(./results/**)" \
+  --tools "$AGENT_TOOLS" --allowedTools "Bash(bash scripts/web/gesture.sh:*),Bash(python3 scripts/web/screen.py:*),Bash(python3 scripts/web/type.py:*),Bash(sleep:*),Bash(ls:*),Bash(mkdir:*),Read(AGENT_BRIEF.md),Read(briefs/**),Read(personas.json),Read(bug_report.md),Read(results/**),Edit(./results/**)" \
   > results/agent-output.json 2> results/agent-errors.txt
 CODE=$?
 python3 scripts/agent_status.py results/agent-output.json results/agent-errors.txt "$PERSONA" || true
