@@ -1,9 +1,11 @@
 """The private results path, end to end and offline: encrypt_results.sh on the runner,
 then collect.sh on your machine (with a stand-in for the GitHub CLI)."""
+import io
 import json
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +74,91 @@ class ResultsPipeline(unittest.TestCase):
         self.assertEqual((out / "noah/results/noah/report.md").read_text(encoding="utf-8"), REPORT)
         self.assertIn("| minor | Device name cut | 1 (noah) | Settings |",
                       (out / "SUMMARY.md").read_text(encoding="utf-8"))
+
+    def collect_custom_archive(self, build_tar):
+        with tempfile.TemporaryDirectory() as work:
+            work_path = Path(work)
+            tgz = work_path / "bad.tgz"
+            with tarfile.open(tgz, "w:gz") as tf:
+                build_tar(tf)
+            art = work_path / "artifacts" / "results-bad"
+            art.mkdir(parents=True)
+            aes_key = run(["openssl", "rand", "-hex", "32"]).stdout.strip()
+            run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-salt",
+                 "-in", str(tgz), "-out", str(art / "bad.tgz.enc"), "-pass", f"pass:{aes_key}"])
+            subprocess.run(
+                ["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey",
+                 str(self.runner / "results_public.pem"), "-pkeyopt", "rsa_padding_mode:oaep",
+                 "-out", str(art / "bad.key.bin")],
+                input=aes_key.encode("ascii"), check=True, capture_output=True,
+            )
+            bin_dir = work_path / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "gh").write_text(FAKE_GH)
+            (bin_dir / "gh").chmod(0o755)
+            env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                       FAKE_ARTIFACTS=str(work_path / "artifacts"), SUMMARY_GROUPING="0")
+            out = work_path / "run"
+            res = subprocess.run(
+                ["bash", str(ROOT / "scripts/collect.sh"), "123", str(self.key), str(out)],
+                cwd=work_path, env=env, capture_output=True, text=True,
+            )
+            extracted = sorted(p.relative_to(out / "bad").as_posix() for p in (out / "bad").rglob("*")) if (out / "bad").exists() else []
+            leftover_tgz = (out / "enc" / "results-bad" / "bad.tgz").exists()
+            return res, extracted, leftover_tgz
+
+    def test_collect_refuses_hardlink_member(self):
+        def build(tf):
+            data = b"ok\n"
+            reg = tarfile.TarInfo("results/bad/report.md")
+            reg.size = len(data)
+            tf.addfile(reg, io.BytesIO(data))
+            link = tarfile.TarInfo("results/bad/hard")
+            link.type = tarfile.LNKTYPE
+            link.linkname = "results/bad/report.md"
+            tf.addfile(link)
+
+        res, extracted, leftover_tgz = self.collect_custom_archive(build)
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(extracted, [])
+        self.assertFalse(leftover_tgz)
+
+    def test_collect_refuses_special_file_member(self):
+        def build(tf):
+            fifo = tarfile.TarInfo("results/bad/pipe")
+            fifo.type = tarfile.FIFOTYPE
+            tf.addfile(fifo)
+
+        res, extracted, leftover_tgz = self.collect_custom_archive(build)
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(extracted, [])
+        self.assertFalse(leftover_tgz)
+
+    def test_collect_refuses_symlink_member(self):
+        def build(tf):
+            sym = tarfile.TarInfo("results/bad/sym")
+            sym.type = tarfile.SYMTYPE
+            sym.linkname = "/etc/passwd"
+            tf.addfile(sym)
+
+        res, extracted, leftover_tgz = self.collect_custom_archive(build)
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(extracted, [])
+        self.assertFalse(leftover_tgz)
+
+    def test_collect_refuses_backslash_and_drive_traversal(self):
+        for bad_name in ("results\\..\\outside.txt", "C:/outside.txt", "../outside.txt"):
+            with self.subTest(member=bad_name):
+                def build(tf, member=bad_name):
+                    data = b"x\n"
+                    reg = tarfile.TarInfo(member)
+                    reg.size = len(data)
+                    tf.addfile(reg, io.BytesIO(data))
+
+                res, extracted, leftover_tgz = self.collect_custom_archive(build)
+                self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(extracted, [])
+                self.assertFalse(leftover_tgz)
 
     def test_another_key_cannot_open_it(self):
         other = new_key(self.tmp / "other.pem")
