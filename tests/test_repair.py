@@ -132,6 +132,16 @@ class Repair(unittest.TestCase):
         self.assertIn('"target":{"text":"Send ›\\nTab 2 of 3"}', printed)
         self.assertEqual(kept["repairs"][0]["attempts"][1]["proposal"]["stepId"], "s3")
 
+    def test_the_agent_read_tool_is_scoped_to_the_attempt_screenshot(self):
+        tools = Tools([GOOD])
+        self.run_repair(tools)
+        claude_args = [args for args in tools.calls if args[0] == "claude"][0]
+        allowed = claude_args[claude_args.index("--allowedTools") + 1]
+        screenshot = self.out / "repairs" / base.TRACE["id"] / "attempt-1" / "screen.png"
+        self.assertEqual(claude_args[claude_args.index("--tools") + 1], "Read")
+        self.assertNotEqual(allowed, "Read")
+        self.assertEqual(allowed, repair.read_rule(screenshot))
+
     def test_no_repair_when_every_replay_gives_what_was_recorded(self):
         tools = base.Tools()
         printed = io.StringIO()
@@ -154,6 +164,16 @@ class Helpers(unittest.TestCase):
         self.assertEqual(repair.last_json_object('Here: {"a": 1} then {"stepId": "s3", "action": {"kind": "hideKeyboard"}}'),
                          {"stepId": "s3", "action": {"kind": "hideKeyboard"}})
         self.assertIsNone(repair.last_json_object("no json here"))
+
+    def test_read_rule_scopes_paths_inside_and_outside_repo(self):
+        rel = Path("results/anna/repairs/t/attempt-1/screen.png")
+        self.assertEqual(repair.read_rule(rel), "Read(results/anna/repairs/t/attempt-1/screen.png)")
+        self.assertEqual(repair.read_rule(repair.ROOT / rel), "Read(results/anna/repairs/t/attempt-1/screen.png)")
+        self.assertEqual(repair.read_rule(Path("/var/tmp/out/repairs/t/attempt-1/screen.png")),
+                         "Read(//var/tmp/out/repairs/t/attempt-1/screen.png)")
+        escaped = repair.read_rule(Path("../outside/screen.png"))
+        self.assertTrue(escaped.startswith("Read(//") and escaped.endswith("/outside/screen.png)"), escaped)
+        self.assertNotIn("..", escaped)
 
 
 if __name__ == "__main__":
