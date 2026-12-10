@@ -21,14 +21,15 @@ for key in "$OUT"/enc/*/*.key.bin; do
   tgz="$dir/$name.tgz"
   openssl enc -d -aes-256-cbc -pbkdf2 -in "$dir/$name.tgz.enc" -pass "pass:$pass" -out "$tgz"
   # The archive was built by jobs that ran untrusted code (the app's own build and the agent that
-  # reads the app): refuse a member that escapes the output directory, and refuse symlinks.
+  # reads the app): allow only relative regular files and directories, refusing path traversal,
+  # links (symlinks and hardlinks), and special files (FIFOs, devices).
   LIST=$(tar tzf "$tgz") || { rm -f "$tgz"; echo "::error::cannot read $name: not a tar archive"; exit 1; }
-  if printf '%s\n' "$LIST" | grep -E '(^|/)\.\.(/|$)|^/' >/dev/null; then
+  if [ -n "$LIST" ] && printf '%s\n' "$LIST" | grep -E '(^|[/\])\.\.([/\]|$)|^[/\]|^[A-Za-z]:' >/dev/null; then
     rm -f "$tgz"; echo "::error::refusing $name: an archive member escapes the output directory"; exit 1
   fi
-  LISTV=$(tar tvzf "$tgz")
-  if printf '%s\n' "$LISTV" | grep -E '^l' >/dev/null; then
-    rm -f "$tgz"; echo "::error::refusing $name: the archive contains a symlink"; exit 1
+  LISTV=$(tar tvzf "$tgz") || { rm -f "$tgz"; echo "::error::cannot read $name: not a tar archive"; exit 1; }
+  if [ -n "$LISTV" ] && printf '%s\n' "$LISTV" | grep -Ev '^[-d]' >/dev/null; then
+    rm -f "$tgz"; echo "::error::refusing $name: the archive contains a link or special file"; exit 1
   fi
   tar xzf "$tgz" -C "$OUT/$name"
   rm -f "$tgz"
