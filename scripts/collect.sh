@@ -19,7 +19,7 @@ for key in "$OUT"/enc/*/*.key.bin; do
   pass=$(openssl pkeyutl -decrypt -inkey "$PRIV" -pkeyopt rsa_padding_mode:oaep -in "$key")
   mkdir -p "$OUT/$name"
   tgz="$dir/$name.tgz"
-  openssl enc -d -aes-256-cbc -pbkdf2 -in "$dir/$name.tgz.enc" -pass "pass:$pass" -out "$tgz"
+  printf '%s\n' "$pass" | openssl enc -d -aes-256-cbc -pbkdf2 -in "$dir/$name.tgz.enc" -pass stdin -out "$tgz"
   # The archive was built by jobs that ran untrusted code (the app's own build and the agent that
   # reads the app): allow only relative regular files and directories, refusing path traversal,
   # links (symlinks and hardlinks), and special files (FIFOs, devices).

@@ -167,6 +167,56 @@ class ResultsPipeline(unittest.TestCase):
                              capture_output=True)
         self.assertNotEqual(res.returncode, 0)
 
+    def test_aes_key_never_passed_on_openssl_command_line(self):
+        real_openssl = shutil.which("openssl")
+        with tempfile.TemporaryDirectory() as work:
+            work_path = Path(work)
+            bin_dir, runner = work_path / "bin", work_path / "runner"
+            bin_dir.mkdir()
+            (runner / "results" / "noah").mkdir(parents=True)
+            shutil.copy(self.runner / "results_public.pem", runner / "results_public.pem")
+            (runner / "results/noah/report.md").write_text(REPORT, encoding="utf-8")
+            (runner / "results/noah/findings.json").write_text(json.dumps({"score": 7, "issues": []}), encoding="utf-8")
+
+            args_log = work_path / "openssl-args.log"
+            wrapper = (
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$*\" >> \"$OPENSSL_ARGS_LOG\"\n"
+                f"exec \"{real_openssl}\" \"$@\"\n"
+            )
+            (bin_dir / "openssl").write_text(wrapper, encoding="utf-8")
+            (bin_dir / "openssl").chmod(0o755)
+            (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
+            (bin_dir / "gh").chmod(0o755)
+
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                OPENSSL_ARGS_LOG=str(args_log),
+                FAKE_ARTIFACTS=str(work_path / "artifacts"),
+                SUMMARY_GROUPING="0",
+            )
+            enc = subprocess.run(["bash", str(ROOT / "scripts/encrypt_results.sh"), "noah"],
+                                 cwd=runner, env=env, capture_output=True, text=True)
+            self.assertEqual(enc.returncode, 0, enc.stdout + enc.stderr)
+            aes_key = next(
+                line.split("::add-mask::", 1)[1]
+                for line in enc.stdout.splitlines()
+                if line.startswith("::add-mask::")
+            )
+
+            shutil.copytree(runner / "results.enc", work_path / "artifacts" / "results-noah")
+            out = work_path / "run"
+            col = subprocess.run(["bash", str(ROOT / "scripts/collect.sh"), "123", str(self.key), str(out)],
+                                 cwd=work_path, env=env, capture_output=True, text=True)
+            self.assertEqual(col.returncode, 0, col.stdout + col.stderr)
+            self.assertEqual((out / "noah/results/noah/report.md").read_text(encoding="utf-8"), REPORT)
+
+            logged = args_log.read_text(encoding="utf-8")
+            self.assertNotIn("pass:", logged)
+            self.assertNotIn(aes_key, logged)
+            self.assertEqual(logged.count("-pass stdin"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
