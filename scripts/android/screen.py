@@ -11,11 +11,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import a11y  # noqa: E402
 import color_filter  # noqa: E402
+import ecr_trace  # noqa: E402
 
 
 def adb(*a, raw=False):
     r = subprocess.run(["adb", *a], capture_output=True, timeout=60)
     return r.stdout if raw else r.stdout.decode("utf-8", "replace")
+
+
+def parse_tree(xml):
+    """Parse a uiautomator XML dump through the shared screen-tree guard."""
+    idx = xml.find("<")
+    if idx < 0:
+        return None, ""
+    body = xml[idx:]
+    root = ecr_trace.parse_xml_bytes(body.encode("utf-8"))
+    return (root, body) if root is not None else (None, "")
 
 
 def elements(root, w, h):
@@ -54,12 +65,11 @@ def main(argv=None):
     # Out of the shared storage: the app could show it in a file picker, and a path that picks it would not replay
     adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml")
     xml = adb("exec-out", "cat", "/data/local/tmp/ui.xml")
-    try:
-        root = ET.fromstring(xml[xml.find("<"):])
-    except ET.ParseError:
+    root, saved_xml = parse_tree(xml)
+    if root is None:
         root = ET.Element("hierarchy")
     try:  # kept for scripts/ecr_trace.py, which turns the taps of this run into a replayable trace
-        (out / f"{nn}.xml").write_text(xml[xml.find("<"):] if "<" in xml else "", encoding="utf-8")
+        (out / f"{nn}.xml").write_text(saved_xml, encoding="utf-8")
         log = os.environ.get("ECR_ACTION_LOG")
         if log:
             with open(log, "a", encoding="utf-8") as f:
