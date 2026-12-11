@@ -34,7 +34,9 @@ if (-not (Test-Path $priv)) {
 $secrets = (gh secret list --json name -q ".[].name") -split "`n"
 if ($secrets -notcontains "ARTIFACT_PASSPHRASE") {
   $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  gh secret set ARTIFACT_PASSPHRASE --body (($bytes | ForEach-Object { $_.ToString("x2") }) -join "")
+  $passphrase = ($bytes | ForEach-Object { $_.ToString("x2") }) -join ""
+  $passphrase | gh secret set ARTIFACT_PASSPHRASE
+  Remove-Variable passphrase
   Write-Host "Secret ARTIFACT_PASSPHRASE set"
 }
 if (($secrets -notcontains "CLAUDE_CODE_OAUTH_TOKEN") -and ($secrets -notcontains "ANTHROPIC_API_KEY")) {
@@ -47,11 +49,13 @@ if (($secrets -notcontains "CLAUDE_CODE_OAUTH_TOKEN") -and ($secrets -notcontain
   $prefix = if ($choice -eq "2") { "sk-ant-api" } else { "sk-ant-oat" }
   do {
     $secure = Read-Host "Paste it (hidden)" -AsSecureString
-    $plain = ([Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))).Trim()
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try { $plain = ([Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)).Trim() }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
     if (-not $plain) { Write-Host "Nothing pasted, try again." }
   } while (-not $plain)
   if (-not $plain.StartsWith($prefix)) { Write-Host "Warning: it does not start with $prefix." }
-  gh secret set $name --body $plain
+  $plain | gh secret set $name
   Remove-Variable plain
   Write-Host "Secret $name set"
 }
